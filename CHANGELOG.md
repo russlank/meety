@@ -6,6 +6,13 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Integration API: `GET /integration/v1/meetings/{key}` says
+  [whether a meeting is running](doc/integration-api.md#meeting-status).
+- The integration API has a [compatibility promise](doc/integration-api.md#compatibility):
+  what may change within `/integration/v1`, and how long an old version stays.
+
 ## [0.3.1] - 2026-12-09
 
 Release images for 64-bit ARM.

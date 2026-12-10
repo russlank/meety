@@ -129,8 +129,8 @@ public sealed partial class IntegrationReferenceTests
         Assert.StartsWith($"Served by **{ComponentIdentity.Current}**.", document["info"]!["description"]!.GetValue<string>(), StringComparison.Ordinal);
 
         string[] paths = [.. document["paths"]!.AsObject().Select(path => path.Key)];
-        Assert.Equal(["/integration/v1/scheduled-meetings", "/integration/v1/meetings"], paths);
-        foreach (string path in paths)
+        Assert.Equal(["/integration/v1/scheduled-meetings", "/integration/v1/meetings", "/integration/v1/meetings/{key}"], paths);
+        foreach (string path in paths[..2])
         {
             JsonNode operation = document["paths"]![path]!["post"]!;
             Assert.Equal("ApiKey", operation["security"]![0]!.AsObject().Single().Key);
@@ -150,7 +150,12 @@ public sealed partial class IntegrationReferenceTests
         Assert.False(start["requestBody"]!["required"]?.GetValue<bool>() ?? false);
         Assert.NotNull(document["paths"]!["/integration/v1/scheduled-meetings"]!["post"]!["requestBody"]);
 
+        JsonNode question = document["paths"]!["/integration/v1/meetings/{key}"]!["get"]!;
+        Assert.Equal("ApiKey", question["security"]![0]!.AsObject().Single().Key);
+        Assert.Equal(["200", "401", "404", "429", "503"], question["responses"]!.AsObject().Select(response => response.Key).Order(StringComparer.Ordinal));
+
         JsonNode schemas = document["components"]!["schemas"]!;
+        Assert.Equal(["key", "running", "schedule"], schemas["IntegrationMeetingStatus"]!["required"]!.AsArray().Select(node => node!.GetValue<string>()));
         Assert.Equal(["startsAt", "endsAt"], schemas["IntegrationScheduleRequest"]!["required"]!.AsArray().Select(node => node!.GetValue<string>()));
         Assert.Equal(["camera", "microphone", "joinDirectly"], schemas["IntegrationMeetingRequest"]!["properties"]!.AsObject().Select(property => property.Key));
         Assert.Equal(
@@ -181,16 +186,17 @@ public sealed partial class IntegrationReferenceTests
         Assert.Equal((await File.ReadAllTextAsync(file, Ct)).ReplaceLineEndings("\n"), actual);
     }
 
-    /// <summary>In the repository's doc/api folder, found from the test binary through the test
-    /// project's source folder (build paths are deterministic, so the compiler's source paths are
-    /// not real).</summary>
-    private static string SnapshotPath()
+    private static string SnapshotPath() => Path.Combine(RepositoryRoot(), "doc", "api", "integration-openapi-v1.json");
+
+    /// <summary>Found from the test binary through the test project's source folder (build paths are
+    /// deterministic, so the compiler's source paths are not real).</summary>
+    internal static string RepositoryRoot()
     {
         for (DirectoryInfo? folder = new(AppContext.BaseDirectory); folder is not null; folder = folder.Parent)
         {
             if (File.Exists(Path.Combine(folder.FullName, "Meety.IntegrationTests.csproj")))
             {
-                return Path.GetFullPath(Path.Combine(folder.FullName, "..", "..", "doc", "api", "integration-openapi-v1.json"));
+                return Path.GetFullPath(Path.Combine(folder.FullName, "..", ".."));
             }
         }
 
