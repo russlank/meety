@@ -194,7 +194,7 @@ The same image and the same Compose file serve every shape; environment
 variables select it ([deployment.md](deployment.md)):
 
 - local debugging: LiveKit in Docker, the server and Vite on the host, started
-  by hand or by the optional `Meety.AppHost` ([development.md](developer-guide.md#a-development-stack-aspire));
+  by hand or by the optional `Meety.AppHost` ([developer-guide.md](developer-guide.md#a-development-stack-aspire));
 - local full stack: app and LiveKit in Docker on loopback;
 - local or standalone with the bundled Traefik (`COMPOSE_PROFILES=traefik`);
 - server behind an existing Traefik (shared Docker network, labels).
