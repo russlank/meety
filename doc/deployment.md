@@ -274,6 +274,13 @@ Labels on the services create these routers (prefixed with
 | `<project>-rtc` (HTTP, WebSocket) | `Host(rtc.<domain>)` | livekit:7880 |
 | `<project>-turn` (TCP, TLS terminated) | `HostSNI(turn.<domain>)` | livekit:5349 |
 
+Other stacks, also a second Meety, can share this network. Give each its own
+`COMPOSE_PROJECT_NAME`: Docker answers a plain service name such as `livekit`
+with the containers of every stack in the network, so Meety's containers call
+each other by `<project>-app` and `<project>-livekit`. In a `compose.yaml` from
+before 0.3.2, change `Meety__LiveKit__ApiUrl` and the networks of both services
+as in the current file.
+
 ### Standalone with the bundled Traefik
 
 The bundled Traefik binds 80/443, redirects HTTP to HTTPS and obtains Let's
@@ -357,7 +364,7 @@ docker compose up -d --wait             # applies it (recreates LiveKit; ends ac
   needs the code; joining with a link does not. Without it, anyone who finds
   the address can start meetings
   ([security.md](security.md#abuse-controls)).
-- Pin a release in `MEETY_VERSION` (for example `0.3.1`); it comes from
+- Pin a release in `MEETY_VERSION` (for example `0.3.2`); it comes from
   Docker Hub (`MEETY_IMAGE`, default `docker.io/russlank/meety`). `dev` (newest `main`)
   and branch images are only in the project's build registry.
 - Run the real-device checks in [manual-testing.md](manual-testing.md) once.
