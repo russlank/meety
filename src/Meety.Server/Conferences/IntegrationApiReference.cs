@@ -29,6 +29,7 @@ public static partial class IntegrationApiReference
     public const string StartMeetingOperation = "StartMeeting";
     public const string ScheduleMeetingOperation = "CreateScheduledMeeting";
     public const string MeetingStatusOperation = "GetMeetingStatus";
+    public const string MediaCredentialsOperation = "CreateMediaCredentials";
 
     private static readonly string[] ScheduleStateValues =
         [ScheduleStates.NotYetOpen, ScheduleStates.Early, ScheduleStates.Open, ScheduleStates.Overtime, ScheduleStates.Ended];
@@ -41,6 +42,15 @@ public static partial class IntegrationApiReference
         (StartMeetingOperation, "201") => "The meeting has started; this is its link.",
         (MeetingStatusOperation, "200") => "Whether the meeting is running now.",
         (ScheduleMeetingOperation, "400") => "urn:meety:invalid-schedule, with the field that is wrong; without a type: the body is not valid JSON.",
+        (MediaCredentialsOperation, "200") => "The credentials. Hand them to the participant's client at once; store and log them nowhere.",
+        (MediaCredentialsOperation, "400") => "urn:meety:display-name-required, urn:meety:invalid-display-name or urn:meety:invalid-participant; "
+            + "without a type: the body is not valid JSON.",
+        (MediaCredentialsOperation, "404") => "urn:meety:conference-not-found: the meeting is not running, or this is not a meeting key of this server.",
+        (MediaCredentialsOperation, "409") => "urn:meety:conference-full: no place for a further participant.",
+        (MediaCredentialsOperation, "413") => "The body is too large.",
+        (MediaCredentialsOperation, "415") => "The body is not JSON.",
+        (MediaCredentialsOperation, "503") => "Repeating is safe. urn:meety:server-busy: try again after Retry-After. "
+            + "urn:meety:media-unavailable: LiveKit did not answer, or not in time.",
         (StartMeetingOperation, "400") => "The body is not valid; nothing was started.",
         (_, "401") => "urn:meety:api-key-invalid: no key, or not one of this server's.",
         (ScheduleMeetingOperation, "404") => "Scheduled meetings are off on this server.",
@@ -225,7 +235,7 @@ public static partial class IntegrationApiReference
                 Version = ComponentIdentity.Current.Version,
                 Description = $"Served by **{ComponentIdentity.Current}**.\n\n"
                     + "Meeting links for other applications: a scheduled meeting's link (nothing is created until "
-                    + "someone joins within its period), an ordinary meeting started now, and whether a meeting is running. Every request needs one of the "
+                    + "someone joins within its period), an ordinary meeting started now, media credentials for clients of one's own, and whether a meeting is running. Every request needs one of the "
                     + "server's keys as `Authorization: Bearer <key>`. Starting and planning are not deduplicated: retry only on 503 or a "
                     + "network error. Guide: doc/integration-api.md in the Meety repository.",
                 License = new OpenApiLicense { Name = "MIT", Identifier = "MIT" },

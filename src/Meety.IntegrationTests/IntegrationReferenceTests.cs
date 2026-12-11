@@ -129,7 +129,7 @@ public sealed partial class IntegrationReferenceTests
         Assert.StartsWith($"Served by **{ComponentIdentity.Current}**.", document["info"]!["description"]!.GetValue<string>(), StringComparison.Ordinal);
 
         string[] paths = [.. document["paths"]!.AsObject().Select(path => path.Key)];
-        Assert.Equal(["/integration/v1/scheduled-meetings", "/integration/v1/meetings", "/integration/v1/meetings/{key}"], paths);
+        Assert.Equal(["/integration/v1/scheduled-meetings", "/integration/v1/meetings", "/integration/v1/meetings/{key}", "/integration/v1/meetings/{key}/media-credentials"], paths);
         foreach (string path in paths[..2])
         {
             JsonNode operation = document["paths"]![path]!["post"]!;
@@ -154,7 +154,14 @@ public sealed partial class IntegrationReferenceTests
         Assert.Equal("ApiKey", question["security"]![0]!.AsObject().Single().Key);
         Assert.Equal(["200", "401", "404", "429", "503"], question["responses"]!.AsObject().Select(response => response.Key).Order(StringComparer.Ordinal));
 
+        JsonNode credentials = document["paths"]!["/integration/v1/meetings/{key}/media-credentials"]!["post"]!;
+        Assert.Equal("ApiKey", credentials["security"]![0]!.AsObject().Single().Key);
+        Assert.True(credentials["requestBody"]!["required"]!.GetValue<bool>());
+        Assert.Equal(["200", "400", "401", "404", "409", "413", "415", "429", "503"], credentials["responses"]!.AsObject().Select(response => response.Key).Order(StringComparer.Ordinal));
+
         JsonNode schemas = document["components"]!["schemas"]!;
+        Assert.Equal(["displayName"], schemas["IntegrationMediaCredentialsRequest"]!["required"]!.AsArray().Select(node => node!.GetValue<string>()));
+        Assert.Equal(["serverUrl", "accessToken", "expiresInSeconds"], schemas["IntegrationMediaCredentials"]!["required"]!.AsArray().Select(node => node!.GetValue<string>()));
         Assert.Equal(["key", "running", "schedule"], schemas["IntegrationMeetingStatus"]!["required"]!.AsArray().Select(node => node!.GetValue<string>()));
         Assert.Equal(["startsAt", "endsAt"], schemas["IntegrationScheduleRequest"]!["required"]!.AsArray().Select(node => node!.GetValue<string>()));
         Assert.Equal(["camera", "microphone", "joinDirectly"], schemas["IntegrationMeetingRequest"]!["properties"]!.AsObject().Select(property => property.Key));

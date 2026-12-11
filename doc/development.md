@@ -74,8 +74,9 @@ read the [developer guide](developer-guide.md).
    screenshots: [testing.md](testing.md#running)). Set `MEETY_VERSION` in
    the server presets (`deploy/compose/.env.example`, `presets/server-*.env.example`)
    to the new version. Copy `doc/api/integration-openapi-v1.json` over
-   `src/Meety.IntegrationTests/Released/integration-openapi-v1.json`: from
-   now on the tests compare with this release (for a tag without suffix,
+   `src/Meety.IntegrationTests/Released/integration-openapi-v1.json` and
+   empty the `Announced` list in `ApiCompatibilityTests`: from now on the
+   tests compare with this release (for a tag without suffix,
    `ci/check-version.sh` checks the copy).
 2. Merge to `main`; CI publishes the moving `dev` image.
 3. Tag `v<version>` on that commit and push the tag. The tag pipeline checks
@@ -136,7 +137,7 @@ git log --oneline --no-merges integration/<name> --not main \
 ## CI
 
 Woodpecker runs `.woodpecker/ci.yaml` (gates for .NET and web, Compose and
-Kubernetes validation, the hardened TURN generator tests, image dry-run build) on every push, pull request and tag, and
+Kubernetes validation, the hardened TURN generator tests; for pull requests also an image build without publishing) on every push, pull request and tag, and
 `.woodpecker/publish.yaml` after it on `main` (tag `dev`), on `feature/*`
 branches (tag `feature-<name>`: the branch name after `feature/`, lowercased,
 other characters than letters, digits, `.`, `_` and `-` replaced by `-`; for

@@ -1,0 +1,2 @@
+# LiveKit's SDK for doc/api/example-media-client.py, installed by ci/e2e.sh.
+livekit==1.3.0

@@ -68,6 +68,10 @@ Accepted risks (documented, not mitigated in this version):
   share a limit; a distributed attacker is limited only by the active-meeting
   cap and the optional creation code.
 - **Display names are not identities**: two people can use the same name.
+- **An application with an integration key is trusted**: with the key of a running
+  meeting it can let anybody in under any name
+  ([media credentials](integration-api.md#media-credentials)). A token it
+  has received works for about 6 minutes and cannot be withdrawn.
 - **The LiveKit secret is in the containers' environment**, and the cookie key
   ring is unencrypted on its volume: protect the host, `.env` and backups.
 - **Standard TURN relays to the internet** for anyone who can join a meeting
@@ -122,7 +126,9 @@ Accepted risks (documented, not mitigated in this version):
 - Logs: event messages only, no log scopes (ASP.NET Core request scopes contain
   the request path and therefore invitation keys); tests check that names,
   keys, tokens, cookies and secrets never reach the logs. LiveKit logs room
-  names (hashes) and participant identities (random ids).
+  names (hashes) and participant identities: random ids, or for a participant
+  that another application names, an HMAC that does not tell the value and
+  differs between meetings.
 - Settings are validated at startup; validation messages name keys, never values.
   URLs with a user name or password are refused, and so is the development
   LiveKit secret of the local presets (it is published) on any address other
