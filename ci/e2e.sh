@@ -51,7 +51,7 @@ printf '\n== stack up (local-full, built from this checkout)\n'
 compose up -d --build --wait
 
 # LiveKit's SDK for the client without a browser (doc/api/example-media-client.py), for the Python of
-# the Playwright image. Kept in node_modules: not committed, and reused by the next run.
+# the Playwright image. In node_modules, so it is not committed; npm ci above removes the last one.
 printf '\n== LiveKit SDK for Python\n'
 python_packages="$e2e_dir/node_modules/.python"
 docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$e2e_dir:$e2e_dir" python:3.12-slim \

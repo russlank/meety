@@ -137,7 +137,7 @@ git log --oneline --no-merges integration/<name> --not main \
 ## CI
 
 Woodpecker runs `.woodpecker/ci.yaml` (gates for .NET and web, Compose and
-Kubernetes validation, the hardened TURN generator tests, image dry-run build) on every push, pull request and tag, and
+Kubernetes validation, the hardened TURN generator tests; for pull requests also an image build without publishing) on every push, pull request and tag, and
 `.woodpecker/publish.yaml` after it on `main` (tag `dev`), on `feature/*`
 branches (tag `feature-<name>`: the branch name after `feature/`, lowercased,
 other characters than letters, digits, `.`, `_` and `-` replaced by `-`; for

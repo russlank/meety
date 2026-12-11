@@ -22,7 +22,7 @@ run_dotnet() {
   [ -n "$repository_url" ] && props+=("-p:RepositoryUrl=$repository_url")
   step "dotnet restore (locked)"; dotnet restore Meety.slnx --locked-mode
   step "dotnet build";            dotnet build Meety.slnx -c Release --no-restore "${props[@]}"
-  step "dotnet test";             dotnet test --solution Meety.slnx -c Release --no-build
+  step "dotnet test";             dotnet test --solution Meety.slnx -c Release --no-build --timeout 10m --output Detailed
   step "dotnet format";           dotnet format Meety.slnx --verify-no-changes --no-restore
   # Compose, Kubernetes, CI, the contract tests and the development stack run the same LiveKit.
   step "LiveKit image pins agree"
