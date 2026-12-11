@@ -264,6 +264,7 @@ route template; nothing below carries a key, link, token or name.
 | Start a meeting | `POST /api/conferences/`, `POST /integration/v1/meetings` | `meety.room.create` → `meety.room.creation.turn` (with a cap or for the test meeting), `meety.livekit.ListRooms` (with a cap), `meety.livekit.CreateRoom` | 1300; refusals 1302–1304, 1306; lost answer 1307; Debug 1311, 1312 | `meety.room.creations`, `meety.room.creation.turn.wait`, `meety.room.creation.waiting`, `meety.livekit.call.duration` |
 | Look up a meeting | `GET /api/conferences/{key}`, `GET /integration/v1/meetings/{key}` | `meety.livekit.ListRooms` | — | `meety.livekit.call.duration` |
 | Join | `POST /api/conferences/{key}/join` | `meety.livekit.ListRooms`; a scheduled or test meeting started by the join adds `meety.room.create` | 1301; 1305, 1309, 1310; Debug 1313, 1314 | `meety.conference.joins` |
+| Media credentials | `POST /integration/v1/meetings/{key}/media-credentials` | `meety.livekit.ListRooms`; for a full meeting `meety.livekit.ListParticipants` | 1301; Debug 1313 | `meety.conference.joins` (every answer counts, used or not) |
 | Plan a meeting | `POST /api/scheduled-meetings`, `POST /integration/v1/scheduled-meetings` | — | 1308 | `meety.scheduled_meetings.planned` |
 | Name | `PUT`, `DELETE /api/identity/` | — | 1200 (an unreadable name cookie, treated as no name) | HTTP metrics |
 | Protections | any API route | — | 1100 cross-origin, 1101 busy, 1104 time budget, 1105 rate limit, 1102 body too large, 1103 wrong integration key | `meety.conference.requests.refused`, `meety.conference.requests.active`, `aspnetcore.rate_limiting.*` |
@@ -330,7 +331,7 @@ line and in `meety.api.request.outcomes` by route.
   `meety.rooms.active` and `meety.rooms.cap`; event
   `meety.room.creation.answer_lost`), `meety.room.creation.turn` (the wait for
   the one creation turn; tags `meety.room.creation.waiting`, `meety.outcome`),
-  `meety.livekit.CreateRoom` and `meety.livekit.ListRooms` (tags
+  `meety.livekit.CreateRoom`, `meety.livekit.ListRooms` and `meety.livekit.ListParticipants` (tags
   `meety.livekit.operation`, `meety.outcome`; error status on failure), and
   the HTTP call to LiveKit.
 - Participations (Diagnostic profile): `browser <event>` and
@@ -362,7 +363,7 @@ Meety's own (meter `Meety.Server`); every tag has a fixed set of values:
 | `meety.room.creation.lost_answers` | counter | `meety.room.found`: whether the room existed after LiveKit's answer was lost |
 | `meety.room.creation.turn.wait` | histogram (s) | `meety.outcome`: `entered`, `busy` |
 | `meety.room.creation.waiting` | up-down counter | — (starts waiting for their turn now) |
-| `meety.livekit.call.duration` | histogram (s) | `meety.livekit.operation`: `CreateRoom`, `ListRooms`; `meety.outcome`: `ok`, `unreachable`, `refused`, `server_error`, `invalid_response` |
+| `meety.livekit.call.duration` | histogram (s) | `meety.livekit.operation`: `CreateRoom`, `ListRooms`, `ListParticipants`; `meety.outcome`: `ok`, `unreachable`, `refused`, `server_error`, `invalid_response` |
 | `meety.livekit.ready` | gauge | — (1 ready, 0 not, at the last readiness check) |
 | `meety.conference.joins` | counter | `meety.meeting.kind`: `instant`, `scheduled`, `test` |
 | `meety.scheduled_meetings.planned` | counter | `meety.source`: `browser`, `integration` |

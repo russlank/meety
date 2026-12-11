@@ -69,6 +69,29 @@ public sealed class LiveKitAccessTokensTests
         Assert.Equal(60, payload.RootElement.GetProperty("exp").GetInt64() - payload.RootElement.GetProperty("nbf").GetInt64());
     }
 
+    [Fact]
+    public void CreateRoomAdminToken_IsForThatRoomOnly()
+    {
+        using JsonDocument payload = Decode(Tokens().CreateRoomAdminToken("room-key"));
+        JsonElement video = payload.RootElement.GetProperty("video");
+
+        Assert.Equal(["room", "roomAdmin"], video.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
+        Assert.Equal("room-key", video.GetProperty("room").GetString());
+        Assert.Equal(60, payload.RootElement.GetProperty("exp").GetInt64() - payload.RootElement.GetProperty("nbf").GetInt64());
+    }
+
+    [Fact]
+    public void ParticipantId_IsTheSameOnEveryServer_AndDiffersByRoomParticipantAndSecret()
+    {
+        string id = Tokens().ParticipantId("room", "alice@example.com");
+
+        Assert.Equal(id, Tokens().ParticipantId("room", "alice@example.com"));
+        Assert.NotEqual(id, Tokens().ParticipantId("other-room", "alice@example.com"));
+        Assert.NotEqual(id, Tokens().ParticipantId("room", "Alice@example.com"));
+        Assert.NotEqual(id, Tokens(Secret + "x").ParticipantId("room", "alice@example.com"));
+        Assert.Matches("^p_[A-Za-z0-9_-]{22}$", id);
+    }
+
     [Theory]
     [InlineData("", "p", "n")]
     [InlineData("r", " ", "n")]

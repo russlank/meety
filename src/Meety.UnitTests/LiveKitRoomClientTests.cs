@@ -87,6 +87,27 @@ public sealed class LiveKitRoomClientTests
     }
 
     [Fact]
+    public async Task AParticipantList_IsSearchedForTheExactIdentity()
+    {
+        LiveKitRoomClient client = Client("{\"participants\": [{\"identity\": \"p_a\", \"name\": \"Alice\"}, {\"identity\": \"p_b\"}]}");
+
+        Assert.True(await client.HasParticipantAsync("r", "p_b", Ct));
+        Assert.False(await client.HasParticipantAsync("r", "P_B", Ct));
+        Assert.False(await Client("{}").HasParticipantAsync("r", "p_b", Ct));
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("{\"participants\": [null]}")]
+    [InlineData("{\"participants\": [{\"name\": \"Alice\"}]}")]
+    public async Task InvalidParticipantLists_FailClosed(string body)
+    {
+        LiveKitUnavailableException error = await Assert.ThrowsAsync<LiveKitUnavailableException>(() => Client(body).HasParticipantAsync("r", "p_b", Ct));
+
+        Assert.Equal(LiveKitFailure.InvalidResponse, error.Failure);
+    }
+
+    [Fact]
     public async Task Calls_AreNamedInTheTrace_WithTheirOutcome()
     {
         using ActivitySource test = new("Meety.UnitTests.LiveKitTrace");

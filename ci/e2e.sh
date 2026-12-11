@@ -50,10 +50,17 @@ printf '== npm ci (e2e)\n'
 printf '\n== stack up (local-full, built from this checkout)\n'
 compose up -d --build --wait
 
+# LiveKit's SDK for the client without a browser (doc/api/example-media-client.py), for the Python of
+# the Playwright image. Kept in node_modules: not committed, and reused by the next run.
+printf '\n== LiveKit SDK for Python\n'
+python_packages="$e2e_dir/node_modules/.python"
+docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$e2e_dir:$e2e_dir" python:3.12-slim \
+  pip install --quiet --disable-pip-version-check --no-cache-dir --upgrade --target "$python_packages" -r "$e2e_dir/requirements.txt"
+
 printf '\n== playwright %s\n' "$playwright_version"
 status=0
 docker run --rm --network host --ipc host \
-  -v "$root/doc/images:$root/doc/images:ro" -v "$e2e_dir:$e2e_dir" -w "$e2e_dir" \
+  -v "$root/doc/images:$root/doc/images:ro" -v "$root/doc/api:$root/doc/api:ro" -e PYTHONPATH="$python_packages" -v "$e2e_dir:$e2e_dir" -w "$e2e_dir" \
   -e CI="${CI:-}" -e MEETY_E2E_BASE_URL="${MEETY_E2E_BASE_URL:-$api}" \
   -e MEETY_E2E_SHOTS="${MEETY_E2E_SHOTS:-}" -e MEETY_E2E_DOC_SHOTS="${MEETY_E2E_DOC_SHOTS:-}" -e MEETY_E2E_PEOPLE="${MEETY_E2E_PEOPLE:-}" \
   -e MEETY_E2E_EMPTY_TIMEOUT="$MEETY_ROOM_EMPTY_TIMEOUT" \

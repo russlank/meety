@@ -1,5 +1,7 @@
-import { expect, test } from '@playwright/test';
-import { media, newVisitor, setName } from './helpers';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { expect, test, type Page } from '@playwright/test';
+import { enterMeeting, joinFromLink, media, newVisitor, setName } from './helpers';
 
 // ci/e2e.sh sets an integration key and turns the reference page on for the run.
 const apiKey = process.env.MEETY_E2E_INTEGRATION_KEY ?? '';
@@ -99,4 +101,85 @@ test('Integration API: the status follows a meeting from its start to its end, a
   // Nobody joins: the meeting ends although it is asked about every second.
   const emptyTimeout = Number(process.env.MEETY_E2E_EMPTY_TIMEOUT ?? 10);
   await expect.poll(async () => (await ask()).running, { intervals: [1_000], timeout: (emptyTimeout + 20) * 1000 }).toBe(false);
+});
+
+/** The published example, a client without a browser: what it has printed so far. */
+function exampleClient(baseURL: string, ...options: string[]) {
+  const script = fileURLToPath(new URL('../../../doc/api/example-media-client.py', import.meta.url));
+  const client = spawn('python3', [script, ...options], { env: { ...process.env, MEETY_URL: baseURL, MEETY_API_KEY: apiKey } });
+  const printed = { text: '' };
+  for (const stream of [client.stdout, client.stderr]) stream.on('data', (chunk: Buffer) => (printed.text += chunk.toString()));
+  return { printed, stop: () => client.kill() };
+}
+
+/** Sound arrives, not only a track. */
+async function expectSound(page: Page): Promise<void> {
+  await expect
+    .poll(() =>
+      page.evaluate(async () => {
+        const context = new AudioContext();
+        const analyser = context.createAnalyser();
+        for (const element of document.querySelectorAll('audio')) {
+          if (element.srcObject instanceof MediaStream) context.createMediaStreamSource(element.srcObject).connect(analyser);
+        }
+        const samples = new Uint8Array(analyser.fftSize);
+        let loudest = 0;
+        for (let i = 0; i < 10; i++) {
+          await new Promise((resolve) => setTimeout(resolve, 50));
+          analyser.getByteTimeDomainData(samples);
+          loudest = Math.max(loudest, ...samples.map((sample) => Math.abs(sample - 128)));
+        }
+        await context.close();
+        return loudest;
+      }),
+    )
+    .toBeGreaterThan(5);
+}
+
+test("Media credentials: a client without a browser and Meety's page hear each other; only entering replaces", async ({
+  browser,
+  baseURL,
+  request,
+}) => {
+  test.skip(!apiKey, 'needs the integration key of ci/e2e.sh');
+  const headers = { Authorization: `Bearer ${apiKey}` };
+  const { key } = (await (await request.post('/integration/v1/meetings', { headers })).json()) as { key: string };
+  const ask = (participant: string) =>
+    request.post(`/integration/v1/meetings/${key}/media-credentials`, { headers, data: { displayName: 'Robin', participant } });
+
+  const { context, page } = await newVisitor(browser);
+  await joinFromLink(page, `/conference/${key}`, 'Dana');
+  await enterMeeting(page);
+  await page.getByRole('button', { name: 'Microphone: off' }).click();
+
+  const first = exampleClient(baseURL ?? '', '--key', key, '--name', 'Robin', '--participant', 'robin');
+  await expect.poll(() => first.printed.text).toContain('hears Dana');
+  await expect(page.getByText('Robin').first()).toBeVisible();
+  await expectSound(page);
+
+  // Asking disturbs nobody, however often and at the same time.
+  const answers = await Promise.all(Array.from({ length: 10 }, () => ask('robin')));
+  expect(answers.map((answer) => answer.status())).toEqual(Array(10).fill(200));
+
+  // The meeting is full (3): no place for a further participant, but for somebody who is inside.
+  const other = await newVisitor(browser);
+  await joinFromLink(other.page, `/conference/${key}`, 'Eve');
+  await enterMeeting(other.page);
+  // LiveKit counts a new participant a moment later.
+  await expect.poll(async () => (await ask('sam')).status()).toBe(409);
+  expect(((await (await ask('sam')).json()) as { type: string }).type).toBe('urn:meety:conference-full');
+  expect((await ask('robin')).status()).toBe(200);
+  expect(first.printed.text).not.toMatch(/elsewhere|over/u);
+
+  // A second connection of the same participant takes over, also into the full meeting.
+  const second = exampleClient(baseURL ?? '', '--key', key, '--name', 'Robin', '--participant', 'robin');
+  await expect.poll(() => second.printed.text).toContain('hears Dana');
+  await expect.poll(() => first.printed.text).toContain('connected elsewhere');
+  await expectSound(page);
+  expect(second.printed.text).not.toMatch(/elsewhere|over/u);
+
+  first.stop();
+  second.stop();
+  await other.context.close();
+  await context.close();
 });

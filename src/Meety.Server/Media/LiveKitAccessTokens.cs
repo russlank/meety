@@ -46,12 +46,34 @@ public sealed class LiveKitAccessTokens(IOptions<MeetyOptions> options, TimeProv
         }, JoinTokenLifetime);
     }
 
+    /// <summary>The LiveKit identity of an application's participant in one room: always the same, so
+    /// that LiveKit replaces the earlier connection when the participant enters again. Derived from the
+    /// API secret, so that it is the same after a restart and on every server, says nothing about
+    /// <paramref name="participant"/> and cannot be compared between rooms.</summary>
+    public string ParticipantId(string room, string participant)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(room);
+        ArgumentException.ThrowIfNullOrWhiteSpace(participant);
+        byte[] key = HKDF.DeriveKey(HashAlgorithmName.SHA256, Encoding.UTF8.GetBytes(options.Value.LiveKit.ApiSecret), 32, info: "meety participant id v1"u8.ToArray());
+
+        // Room names have no line breaks, so room and participant cannot be divided in another way.
+        byte[] hash = HMACSHA256.HashData(key, Encoding.UTF8.GetBytes($"{room}\n{participant}"));
+        return $"p_{Base64Url(hash.AsSpan(0, 16))}";
+    }
+
     /// <summary>Token for the server's own RoomService calls (never sent to browsers).</summary>
     public string CreateAdminToken() => Sign(new TokenClaims
     {
         Subject = "meety-server",
         Video = new VideoGrant { RoomCreate = true, RoomList = true, RoomAdmin = true },
     }, AdminTokenLifetime);
+
+    /// <summary>The same for what LiveKit allows only for a named room: asking who is in it.</summary>
+    public string CreateRoomAdminToken(string room)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(room);
+        return Sign(new TokenClaims { Subject = "meety-server", Video = new VideoGrant { Room = room, RoomAdmin = true } }, AdminTokenLifetime);
+    }
 
     private string Sign(TokenClaims claims, TimeSpan lifetime)
     {

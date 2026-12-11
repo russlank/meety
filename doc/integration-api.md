@@ -1,7 +1,8 @@
 # Integration API
 
 Other applications (a booking system, a calling app) can get Meety meeting
-links from a server they trust, and ask whether a meeting is running. Meety
+links from a server they trust, let their own clients take part, and ask
+whether a meeting is running. Meety
 does not know why a meeting is wanted: scheduling, calendars, contacts,
 ringing and sending the link stay in the calling application.
 
@@ -17,6 +18,7 @@ answers 404.
 - [Access](#access)
 - [Scheduled meeting](#scheduled-meeting)
 - [Instant meeting](#instant-meeting)
+- [Media credentials](#media-credentials)
 - [Meeting status](#meeting-status)
 - [Answer fields](#answer-fields)
 - [Errors and retries](#errors-and-retries)
@@ -64,6 +66,25 @@ sequenceDiagram
     Note over M: the first person starts the meeting
 ```
 
+An application with a client of its own, for example a desktop program or a
+device, does not open the link. It gets [media credentials](#media-credentials)
+for each person and shows the conversation itself. Both ways lead into the same meeting:
+
+```mermaid
+sequenceDiagram
+    participant C as Your client
+    participant A as Your server
+    participant M as Meety
+    participant L as LiveKit
+    A->>M: POST /integration/v1/meetings
+    M-->>A: 201 with key and url
+    A->>M: POST /integration/v1/meetings/{key}/media-credentials
+    M-->>A: address and token
+    A-->>C: address and token
+    C->>L: enter with LiveKit's SDK
+    Note over C,L: others may be there with Meety's page
+```
+
 ## Reference
 
 While the API is on, its OpenAPI 3.1 document is at
@@ -81,6 +102,7 @@ with the server's, so it changes only with the contract.
 | --- | --- |
 | `POST /integration/v1/scheduled-meetings` | [Scheduled meeting](#scheduled-meeting): a link for a planned time |
 | `POST /integration/v1/meetings` | [Instant meeting](#instant-meeting): a meeting started now |
+| `POST /integration/v1/meetings/{key}/media-credentials` | [Media credentials](#media-credentials): enter with a client of your own |
 | `GET /integration/v1/meetings/{key}` | [Meeting status](#meeting-status): is this meeting running? |
 
 ## Access
@@ -209,6 +231,78 @@ empty timeout (5 minutes in the Compose example), it ends and the link
 shows "not available". Send the link at once; do not request instant
 meetings in advance (use a scheduled meeting for that).
 
+## Media credentials
+
+What one participant needs to enter a running meeting with one of
+[LiveKit's SDKs](https://docs.livekit.io/reference/) instead of Meety's page.
+It makes no difference to Meety what kind of client it is.
+
+```sh
+curl -sS https://meet.example.com/integration/v1/meetings/Xq…/media-credentials \
+  -H "Authorization: Bearer $MEETY_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"displayName":"Alice Berg","participant":"caller"}'
+```
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `displayName` | yes | The name the others see: 1 to 64 characters, without control or invisible characters |
+| `participant` | no | Your own value for this participant in this meeting, 1 to 128 characters. Without it every answer is for a further participant |
+
+```http
+HTTP/1.1 200 OK
+Cache-Control: no-store
+
+{ "serverUrl": "wss://rtc.example.com", "accessToken": "eyJhbGciOi…", "expiresInSeconds": 300 }
+```
+
+The client gives `serverUrl` and `accessToken` to the SDK's connect call.
+`expiresInSeconds` is the time to enter; a connection that exists goes on after it.
+
+The meeting must be running. An instant meeting runs from the answer that
+started it. A scheduled one runs once somebody has joined with its link; this
+operation does not start it.
+
+### One participant, one connection
+
+Use the same `participant` each time you ask for the same person. It can be any
+value that your application does not give to two people in one meeting, such as
+`caller` or an internal number. The others in the meeting cannot see it.
+
+| What happens | Effect |
+| --- | --- |
+| You ask again, or several times at once | None. A connection goes on |
+| Nobody uses the credentials | None. They expire |
+| A client enters, and the same participant is inside already | The new connection replaces the earlier one, which ends with `DUPLICATE_IDENTITY` |
+| The meeting is full, and the participant is inside already | Credentials are given: no further place is needed |
+
+### Rules for the client
+
+1. Ask right before entering. Keep the credentials in memory only.
+2. Make one attempt at a time: end an attempt before you begin another one.
+   When several connections of one participant begin in the same instant, it can take half a
+   minute until only one is left.
+3. After a short loss do nothing. The SDK comes back by itself, also
+   when the credentials have expired.
+4. After a final loss ask for new credentials and enter again.
+5. **`DUPLICATE_IDENTITY` means that this person is now connected elsewhere.** Say
+   so, and enter again only when the person asks for it. Otherwise two clients
+   push each other out for ever.
+
+### What credentials allow
+
+Whoever has the token can enter this one meeting under this name until it expires: hear and
+see, and use microphone, camera and screen. It cannot be withdrawn. Give it
+to that person's client over an encrypted connection, and keep it out of logs and
+addresses. The integration key stays on your server.
+
+Tested with LiveKit's SDKs for JavaScript and Python and the LiveKit version that this
+release of Meety uses. Do not rely on the content of the token or on the
+identities that LiveKit shows.
+
+**Example:** [api/example-media-client.py](api/example-media-client.py) starts a
+meeting or enters one, plays a tone and says whom it hears.
+
 ## Meeting status
 
 Is a meeting running? Ask with its `key`, for instant and scheduled meetings:
@@ -275,7 +369,7 @@ How to decide, for an instant meeting:
 
 ## Answer fields
 
-The two operations that make a meeting answer `201 Created` with the same
+The fields of [media credentials](#media-credentials) are described there. The two operations that make a meeting answer `201 Created` with the same
 object. Times are ISO 8601 with an offset; treat unknown fields as possible
 later additions and ignore them.
 
@@ -308,9 +402,11 @@ later additions and ignore them.
 | Status | `type` | What to do |
 | --- | --- | --- |
 | 400 | `urn:meety:invalid-schedule` (with `field`) | Fix the request; do not retry |
+| 400 | `urn:meety:display-name-required`, `urn:meety:invalid-display-name`, `urn:meety:invalid-participant` | [Media credentials](#media-credentials): fix the request; do not retry |
 | 401 | `urn:meety:api-key-invalid` | Check the key |
 | 404 | — | The API or scheduled meetings are off on this server, or it does not have this operation |
-| 404 | `urn:meety:conference-not-found` | [Status](#meeting-status): not a meeting key of this server |
+| 404 | `urn:meety:conference-not-found` | [Status](#meeting-status): not a meeting key of this server. [Media credentials](#media-credentials): or the meeting is not running |
+| 409 | `urn:meety:conference-full` | [Media credentials](#media-credentials): no place for a further participant. Tell the user |
 | 413, 415 | — | Body too large, or not JSON; nothing is created |
 | 429 | `urn:meety:rate-limited` | Too many wrong keys from your address; wait for `Retry-After` |
 | 503 | `urn:meety:server-busy` | Retry after `Retry-After` (2 s) |
@@ -319,7 +415,7 @@ later additions and ignore them.
 Starting and planning are not deduplicated. A repeated scheduled request returns a
 second, equally valid link (use the one you stored). A repeated instant
 request may start a second meeting, which ends unused after the empty
-timeout. Retry only on 503 or a network error, a few times with a pause.
+timeout. Asking for a status or for media credentials can always be repeated. Otherwise retry only on 503 or a network error, a few times with a pause.
 
 ## Compatibility
 

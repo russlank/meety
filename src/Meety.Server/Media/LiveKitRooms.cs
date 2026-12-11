@@ -60,6 +60,9 @@ public interface ILiveKitRooms
     /// <summary>Occupancy of the room, or null when it does not exist.</summary>
     Task<RoomOccupancy?> GetOccupancyAsync(string name, CancellationToken cancellationToken);
 
+    /// <summary>Whether a participant of that identity is in the room now; false when there is no such room.</summary>
+    Task<bool> HasParticipantAsync(string room, string identity, CancellationToken cancellationToken);
+
     /// <summary>Number of rooms that currently exist.</summary>
     Task<int> CountRoomsAsync(CancellationToken cancellationToken);
 }
@@ -80,7 +83,7 @@ public sealed class LiveKitRoomClient(HttpClient httpClient, LiveKitAccessTokens
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         return MeasureAsync("CreateRoom", async () =>
         {
-            using HttpResponseMessage response = await SendAsync("CreateRoom", new CreateRoomRequest(name), cancellationToken).ConfigureAwait(false);
+            using HttpResponseMessage response = await SendAsync("CreateRoom", new CreateRoomRequest(name), tokens.CreateAdminToken(), cancellationToken).ConfigureAwait(false);
             RoomInfo? room = await ReadAsync<RoomInfo>(response, "CreateRoom", cancellationToken).ConfigureAwait(false);
             if (room is null || !string.Equals(room.Name, name, StringComparison.Ordinal))
             {
@@ -103,6 +106,24 @@ public sealed class LiveKitRoomClient(HttpClient httpClient, LiveKitAccessTokens
     public async Task<int> CountRoomsAsync(CancellationToken cancellationToken) =>
         (await ListAsync([], cancellationToken).ConfigureAwait(false)).Count;
 
+    public Task<bool> HasParticipantAsync(string room, string identity, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(room);
+        ArgumentException.ThrowIfNullOrWhiteSpace(identity);
+        return MeasureAsync("ListParticipants", async () =>
+        {
+            using HttpResponseMessage response = await SendAsync(
+                "ListParticipants", new ListParticipantsRequest(room), tokens.CreateRoomAdminToken(room), cancellationToken).ConfigureAwait(false);
+            ListParticipantsResponse? body = await ReadAsync<ListParticipantsResponse>(response, "ListParticipants", cancellationToken).ConfigureAwait(false);
+            if (body is null || body.Participants?.Any(participant => string.IsNullOrEmpty(participant?.Identity)) == true)
+            {
+                throw InvalidAnswer("ListParticipants", "invalid participant list");
+            }
+
+            return body.Participants?.Any(participant => string.Equals(participant!.Identity, identity, StringComparison.Ordinal)) == true;
+        });
+    }
+
     private async Task<RoomInfo?> FindAsync(string name, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
@@ -117,7 +138,7 @@ public sealed class LiveKitRoomClient(HttpClient httpClient, LiveKitAccessTokens
 
     private async Task<IReadOnlyList<RoomInfo>> ListOnceAsync(IReadOnlyList<string> names, CancellationToken cancellationToken)
     {
-        using HttpResponseMessage response = await SendAsync("ListRooms", new ListRoomsRequest(names), cancellationToken).ConfigureAwait(false);
+        using HttpResponseMessage response = await SendAsync("ListRooms", new ListRoomsRequest(names), tokens.CreateAdminToken(), cancellationToken).ConfigureAwait(false);
         ListRoomsResponse? body = await ReadAsync<ListRoomsResponse>(response, "ListRooms", cancellationToken).ConfigureAwait(false);
         if (body is null)
         {
@@ -160,11 +181,11 @@ public sealed class LiveKitRoomClient(HttpClient httpClient, LiveKitAccessTokens
         }
     }
 
-    private async Task<HttpResponseMessage> SendAsync<TRequest>(string method, TRequest request, CancellationToken cancellationToken)
+    private async Task<HttpResponseMessage> SendAsync<TRequest>(string method, TRequest request, string token, CancellationToken cancellationToken)
     {
         Uri uri = new(new Uri(options.Value.LiveKit.ApiUrl), $"/twirp/livekit.RoomService/{method}");
         using HttpRequestMessage message = new(HttpMethod.Post, uri) { Content = JsonContent.Create(request) };
-        message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", tokens.CreateAdminToken());
+        message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
 
         HttpResponseMessage response;
         try
@@ -229,6 +250,13 @@ public sealed class LiveKitRoomClient(HttpClient httpClient, LiveKitAccessTokens
     private sealed record ListRoomsRequest([property: JsonPropertyName("names")] IReadOnlyList<string> Names);
 
     private sealed record ListRoomsResponse([property: JsonPropertyName("rooms")] IReadOnlyList<RoomInfo?>? Rooms);
+
+    private sealed record ListParticipantsRequest([property: JsonPropertyName("room")] string Room);
+
+    private sealed record ListParticipantsResponse([property: JsonPropertyName("participants")] IReadOnlyList<ParticipantInfo?>? Participants);
+
+    // Only what is asked for: LiveKit also sends names and tracks, which Meety has no use for.
+    private sealed record ParticipantInfo([property: JsonPropertyName("identity")] string? Identity);
 
     private sealed record RoomInfo(
         [property: JsonPropertyName("name")] string? Name,

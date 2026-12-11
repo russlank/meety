@@ -98,6 +98,19 @@ public sealed class LiveKitContractTests(LiveKitServer server) : IClassFixture<L
     }
 
     [Fact]
+    public async Task HasParticipant_NobodyInside_OrNoSuchRoom_IsFalse()
+    {
+        server.SkipIfUnavailable();
+        using HttpClient http = new();
+        string key = InvitationKey.Create();
+        await Client(http).CreateRoomAsync(key, Ct);
+
+        // LiveKit answers this only for a token that names the room. With somebody inside: src/Meety.E2E.
+        Assert.False(await Client(http).HasParticipantAsync(key, "p_nobody", Ct));
+        Assert.False(await Client(http).HasParticipantAsync(InvitationKey.Create(), "p_nobody", Ct));
+    }
+
+    [Fact]
     public async Task CountRooms_IncludesACreatedRoom()
     {
         server.SkipIfUnavailable();

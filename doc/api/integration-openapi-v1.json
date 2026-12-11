@@ -2,7 +2,7 @@
   "openapi": "3.1.1",
   "info": {
     "title": "Meety integration API",
-    "description": "Served by **<build identity>**.\n\nMeeting links for other applications: a scheduled meeting's link (nothing is created until someone joins within its period), an ordinary meeting started now, and whether a meeting is running. Every request needs one of the server's keys as `Authorization: Bearer <key>`. Starting and planning are not deduplicated: retry only on 503 or a network error. Guide: doc/integration-api.md in the Meety repository.",
+    "description": "Served by **<build identity>**.\n\nMeeting links for other applications: a scheduled meeting's link (nothing is created until someone joins within its period), an ordinary meeting started now, media credentials for clients of one's own, and whether a meeting is running. Every request needs one of the server's keys as `Authorization: Bearer <key>`. Starting and planning are not deduplicated: retry only on 503 or a network error. Guide: doc/integration-api.md in the Meety repository.",
     "license": {
       "name": "MIT",
       "identifier": "MIT"
@@ -328,6 +328,150 @@
           }
         ]
       }
+    },
+    "/integration/v1/meetings/{key}/media-credentials": {
+      "post": {
+        "tags": [
+          "Meetings"
+        ],
+        "summary": "Get media credentials for one participant",
+        "description": "For a client that shows the conversation itself, with one of LiveKit's SDKs, instead of opening the meeting's link. The meeting must be running; this starts none. Asking changes nothing: it can be repeated, and credentials that are not used expire. Only when a client enters does it replace an earlier connection of the same participant, which then ends with LiveKit's reason DUPLICATE_IDENTITY. The participant's own earlier connection does not count for a full meeting.",
+        "operationId": "CreateMediaCredentials",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IntegrationMediaCredentialsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "401": {
+            "description": "urn:meety:api-key-invalid: no key, or not one of this server's.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "urn:meety:rate-limited: too many wrong keys from this address.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until wrong keys from this address are counted again.",
+                "required": true,
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The credentials. Hand them to the participant's client at once; store and log them nowhere.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntegrationMediaCredentials"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "urn:meety:display-name-required, urn:meety:invalid-display-name or urn:meety:invalid-participant; without a type: the body is not valid JSON.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "urn:meety:conference-not-found: the meeting is not running, or this is not a meeting key of this server.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "urn:meety:conference-full: no place for a further participant.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The body is not JSON.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Repeating is safe. urn:meety:server-busy: try again after Retry-After. urn:meety:media-unavailable: LiveKit did not answer, or not in time.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait; sent with urn:meety:server-busy only.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -371,6 +515,54 @@
           }
         },
         "description": "A meeting's link. `TestMeeting`: the operator's test meeting, whose link keeps working.\n    `Schedule`: only for scheduled meetings. `Launch`: only when the link carries signed\n    launch options (see LaunchLinks)."
+      },
+      "IntegrationMediaCredentials": {
+        "required": [
+          "serverUrl",
+          "accessToken",
+          "expiresInSeconds"
+        ],
+        "type": "object",
+        "properties": {
+          "serverUrl": {
+            "type": "string",
+            "description": "LiveKit's address, for the client's connect call."
+          },
+          "accessToken": {
+            "type": "string",
+            "description": "The token for the same call. Whoever has it can enter as this participant: give it to that person's client only."
+          },
+          "expiresInSeconds": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "How long the token can be used to enter. A connection that exists goes on after it.",
+            "format": "int32"
+          }
+        },
+        "description": "What a LiveKit client needs to enter the meeting."
+      },
+      "IntegrationMediaCredentialsRequest": {
+        "required": [
+          "displayName"
+        ],
+        "type": "object",
+        "properties": {
+          "displayName": {
+            "type": "string",
+            "description": "The name the others see: 1 to 64 characters."
+          },
+          "participant": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The application's own value for this participant in this meeting, 1 to 128 characters. With the same value a\n    new connection replaces the earlier one of the same participant. Without it every answer is for a further participant."
+          }
+        },
+        "description": "Body of a request for media credentials: who enters the meeting."
       },
       "IntegrationMeetingRequest": {
         "type": "object",

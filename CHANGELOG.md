@@ -6,6 +6,13 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Integration API: `POST /integration/v1/meetings/{key}/media-credentials` gives
+  [what a client of your own needs](doc/integration-api.md#media-credentials)
+  to take part in a running meeting with one of LiveKit's SDKs, without Meety's
+  page. No new settings. An [example](doc/api/example-media-client.py) shows it.
+
 ### Changed
 
 - The [compatibility promise](doc/integration-api.md#compatibility) of the

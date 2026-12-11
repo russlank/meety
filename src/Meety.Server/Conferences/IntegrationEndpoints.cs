@@ -1,6 +1,7 @@
 using Meety.Server.Api;
 using Meety.Server.Diagnostics;
 using Meety.Server.Hosting;
+using Meety.Server.Identity;
 using Meety.Server.Media;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.Extensions.Options;
@@ -27,8 +28,20 @@ public sealed record IntegrationMeetingRequest(bool? Camera = null, bool? Microp
 /// <param name="Schedule">Scheduled meetings only: the planned times and where the meeting stands now. Null for an ordinary meeting.</param>
 public sealed record IntegrationMeetingStatus(string Key, bool Running, ScheduleInfo? Schedule);
 
+/// <summary>Body of a request for media credentials: who enters the meeting.</summary>
+/// <param name="DisplayName">The name the others see: 1 to 64 characters.</param>
+/// <param name="Participant">The application's own value for this participant in this meeting, 1 to 128 characters. With the same value a
+/// new connection replaces the earlier one of the same participant. Without it every answer is for a further participant.</param>
+public sealed record IntegrationMediaCredentialsRequest(string DisplayName, string? Participant = null);
+
+/// <summary>What a LiveKit client needs to enter the meeting.</summary>
+/// <param name="ServerUrl">LiveKit's address, for the client's connect call.</param>
+/// <param name="AccessToken">The token for the same call. Whoever has it can enter as this participant: give it to that person's client only.</param>
+/// <param name="ExpiresInSeconds">How long the token can be used to enter. A connection that exists goes on after it.</param>
+public sealed record IntegrationMediaCredentials(string ServerUrl, string AccessToken, int ExpiresInSeconds);
+
 /// <summary>The optional API for other applications: a scheduled meeting's link, an ordinary
-/// meeting started now, or whether a meeting is running. Mapped only when at least one key is
+/// meeting started now, media credentials for one, or whether a meeting is running. Mapped only when at least one key is
 /// configured; without keys every <c>/integration</c> path answers 404. Callers are servers: the API middleware applies its JSON,
 /// size and no-store rules here too, but not the browser same-origin rule.</summary>
 public static class IntegrationEndpoints
@@ -93,6 +106,22 @@ public static class IntegrationEndpoints
                 + "Ask about a meeting every 30 seconds at most.")
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+        group.MapPost("/meetings/{key}/media-credentials", IssueMediaCredentialsAsync)
+            .AddEndpointFilter<UpstreamAdmissionFilter>()
+            .WithName(IntegrationApiReference.MediaCredentialsOperation)
+            .WithSummary("Get media credentials for one participant")
+            .WithDescription(
+                "For a client that shows the conversation itself, with one of LiveKit's SDKs, instead of opening the meeting's link. "
+                + "The meeting must be running; this starts none. Asking changes nothing: it can be repeated, and credentials that are "
+                + "not used expire. Only when a client enters does it replace an earlier connection of the same participant, which then "
+                + "ends with LiveKit's reason DUPLICATE_IDENTITY. The participant's own earlier connection does not count for a full meeting.")
+            .Accepts<IntegrationMediaCredentialsRequest>("application/json")
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status413PayloadTooLarge)
+            .ProducesProblem(StatusCodes.Status415UnsupportedMediaType)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
         return app;
     }
 
@@ -149,21 +178,15 @@ public static class IntegrationEndpoints
     internal static async Task<Results<Ok<IntegrationMeetingStatus>, ProblemHttpResult>> StatusAsync(
         string key, HttpContext context, ILiveKitRooms rooms, ScheduledMeetings scheduled, TimeProvider time, CancellationToken cancellationToken)
     {
-        ScheduledMeeting? meeting = null;
-        if (!InvitationKey.IsCanonical(key))
+        if (!TryFindRoom(key, scheduled, out string room, out ScheduledMeeting? meeting))
         {
-            if (!scheduled.TryVerify(key, out ScheduledMeeting verified))
-            {
-                return ConferenceProblems.NotFound();
-            }
-
-            meeting = verified;
+            return ConferenceProblems.NotFound();
         }
 
         RequestOutcome.SetMeetingKind(context, meeting is null ? MeetingKind.Instant : MeetingKind.Scheduled);
         try
         {
-            bool running = await rooms.RoomExistsAsync(meeting?.RoomName ?? RoomName.For(key), cancellationToken).ConfigureAwait(false);
+            bool running = await rooms.RoomExistsAsync(room, cancellationToken).ConfigureAwait(false);
             return TypedResults.Ok(new IntegrationMeetingStatus(
                 key, running, meeting is null ? null : ScheduleInfo.For(meeting, time.GetUtcNow(), running)));
         }
@@ -172,4 +195,83 @@ public static class IntegrationEndpoints
             return ConferenceProblems.MediaUnavailable();
         }
     }
+
+    // The same admission as a join on Meety's page, for a name and a participant the application vouches for.
+    internal static async Task<Results<Ok<IntegrationMediaCredentials>, ProblemHttpResult>> IssueMediaCredentialsAsync(
+        string key, HttpContext context, ILiveKitRooms rooms, ParticipantAdmission admission, LiveKitAccessTokens tokens,
+        ScheduledMeetings scheduled, TestMeeting testMeeting, IOptions<MeetyOptions> options, CancellationToken cancellationToken)
+    {
+        (MediaCredentialsBody? request, ProblemHttpResult? invalid) =
+            await RequestBody.ReadRequiredAsync<MediaCredentialsBody>(context, cancellationToken).ConfigureAwait(false);
+        if (invalid is not null)
+        {
+            return invalid;
+        }
+
+        if (string.IsNullOrWhiteSpace(request!.DisplayName))
+        {
+            return ConferenceProblems.NameRequired();
+        }
+
+        if (!DisplayName.TryNormalize(request.DisplayName, out string displayName, out string nameError))
+        {
+            return ConferenceProblems.InvalidName(nameError);
+        }
+
+        if (request.Participant is { } value && !ParticipantValue.IsValid(value))
+        {
+            return ConferenceProblems.InvalidParticipant();
+        }
+
+        if (!TryFindRoom(key, scheduled, out string room, out ScheduledMeeting? meeting))
+        {
+            return ConferenceProblems.NotFound();
+        }
+
+        MeetingKind kind = meeting is not null ? MeetingKind.Scheduled : testMeeting.Is(key) ? MeetingKind.Test : MeetingKind.Instant;
+        RequestOutcome.SetMeetingKind(context, kind);
+        string participantId = request.Participant is { } participant ? tokens.ParticipantId(room, participant) : Guid.NewGuid().ToString("D");
+        try
+        {
+            if (await rooms.GetOccupancyAsync(room, cancellationToken).ConfigureAwait(false) is not { } occupancy)
+            {
+                return ConferenceProblems.NotFound();
+            }
+
+            (string? token, ProblemHttpResult? refused) = await admission.AdmitAsync(
+                context, new Entrant(room, kind, participantId, displayName, MayBeInside: request.Participant is not null), occupancy, cancellationToken).ConfigureAwait(false);
+            return refused is not null
+                ? refused
+                : TypedResults.Ok(new IntegrationMediaCredentials(
+                    options.Value.LiveKit.PublicUrl, token!, (int)LiveKitAccessTokens.JoinTokenLifetime.TotalSeconds));
+        }
+        catch (LiveKitUnavailableException)
+        {
+            return ConferenceProblems.MediaUnavailable();
+        }
+    }
+
+    /// <summary>The room of a meeting key: an ordinary one, or a genuine scheduled one. Asks nobody.</summary>
+    private static bool TryFindRoom(string key, ScheduledMeetings scheduled, out string room, out ScheduledMeeting? meeting)
+    {
+        meeting = null;
+        if (InvitationKey.IsCanonical(key))
+        {
+            room = RoomName.For(key);
+            return true;
+        }
+
+        if (!scheduled.TryVerify(key, out ScheduledMeeting verified))
+        {
+            room = string.Empty;
+            return false;
+        }
+
+        meeting = verified;
+        room = verified.RoomName;
+        return true;
+    }
+
+    /// <summary><see cref="IntegrationMediaCredentialsRequest"/> as it arrives: a missing name gets an answer of its own.</summary>
+    private sealed record MediaCredentialsBody(string? DisplayName, string? Participant);
 }

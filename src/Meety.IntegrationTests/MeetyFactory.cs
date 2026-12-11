@@ -188,6 +188,20 @@ public sealed class FakeRooms : ILiveKitRooms
 
     public int MaxParticipants { get; set; }
 
+    /// <summary>Identities that are in a room now, whichever it is.</summary>
+    public HashSet<string> Inside { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>How often somebody asked who is in a room.</summary>
+    public int ParticipantQuestions { get; private set; }
+
+    public async Task<bool> HasParticipantAsync(string room, string identity, CancellationToken cancellationToken)
+    {
+        Check();
+        ParticipantQuestions++;
+        await Task.Delay(CallDelay, cancellationToken).ConfigureAwait(false);
+        return Contains(room) && Inside.Contains(identity);
+    }
+
     private int _calls;
 
     public int Calls => Volatile.Read(ref _calls);

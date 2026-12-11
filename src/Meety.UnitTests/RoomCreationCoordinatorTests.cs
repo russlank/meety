@@ -323,6 +323,8 @@ public sealed class RoomCreationCoordinatorTests
         public Task<RoomOccupancy?> GetOccupancyAsync(string name, CancellationToken cancellationToken) =>
             Task.FromResult(Existing.Contains(name) ? new RoomOccupancy(0, 0) : null);
 
+        public Task<bool> HasParticipantAsync(string room, string identity, CancellationToken cancellationToken) => Task.FromResult(false);
+
         public Task<int> CountRoomsAsync(CancellationToken cancellationToken)
         {
             OnCount?.Invoke();

@@ -115,9 +115,9 @@ public static class ConferenceEndpoints
     }
 
     internal static async Task<Results<Ok<JoinResponse>, ProblemHttpResult>> JoinAsync(
-        string key, HttpContext context, VisitorIdentity identity, ILiveKitRooms rooms, LiveKitAccessTokens tokens,
+        string key, HttpContext context, VisitorIdentity identity, ILiveKitRooms rooms, ParticipantAdmission admission,
         TestMeeting testMeeting, ScheduledMeetings scheduled, TimeProvider time, RoomCreationCoordinator creator,
-        IOptions<MeetyOptions> options, MeetyMetrics metrics, SessionCorrelation correlation, BrowserReportCapability capabilities, ILoggerFactory loggers, CancellationToken cancellationToken)
+        IOptions<MeetyOptions> options, SessionCorrelation correlation, BrowserReportCapability capabilities, ILoggerFactory loggers, CancellationToken cancellationToken)
     {
         // An invitation key names an "r_" room; only a genuine scheduled link names an "s_" room.
         ScheduledMeeting? meeting = null;
@@ -168,29 +168,18 @@ public static class ConferenceEndpoints
                 return ConferenceProblems.NotFound();
             }
 
-            logger.JoinOccupancy(kindName, occupancy.Participants, occupancy.MaxParticipants);
-
-            // LiveKit enforces the limit at connect time but tells the browser only that the
-            // connection failed; checking here gives a clear answer (simultaneous joins still race).
-            if (occupancy.IsFull)
-            {
-                return ConferenceProblems.Full();
-            }
+            // A new participant id per intentional join: tabs and reloads never collide.
+            string participantId = Guid.NewGuid().ToString("D");
+            (string? token, ProblemHttpResult? refused) = await admission.AdmitAsync(
+                context, new Entrant(room, kind, participantId, displayName, MayBeInside: false), occupancy, cancellationToken).ConfigureAwait(false);
+            return refused is not null
+                ? refused
+                : TypedResults.Ok(new JoinResponse(options.Value.LiveKit.PublicUrl, token!, participantId, displayName, correlation.Enabled ? capabilities.Issue(participantId) : null));
         }
         catch (LiveKitUnavailableException)
         {
             return ConferenceProblems.MediaUnavailable();
         }
-
-        // A new participant id per intentional join: tabs and reloads never collide.
-        string participantId = Guid.NewGuid().ToString("D");
-        string token = tokens.CreateJoinToken(room, participantId, displayName);
-        logger.JoinTokenIssued();
-        metrics.Joined(kind);
-
-        // Diagnostic profile: the browser's reports and LiveKit's events for this participant join this trace.
-        correlation.RememberParticipant(participantId, context.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpActivityFeature>()?.Activity);
-        return TypedResults.Ok(new JoinResponse(options.Value.LiveKit.PublicUrl, token, participantId, displayName, correlation.Enabled ? capabilities.Issue(participantId) : null));
     }
 
     /// <summary>The test meeting has ended (or never ran): start it again, as a new meeting would be
