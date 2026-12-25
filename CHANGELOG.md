@@ -6,6 +6,14 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+Upgrading: needs Docker Engine 28.1+ and Docker Compose 2.36+ (until now Engine 24+).
+
+### Fixed
+
+- Docker Compose: calls could stay at "Connecting" after LiveKit restarted. LiveKit sent media from
+  its address in the internal network, whose packets never reach browsers; it now takes media only
+  on the edge network's interface.
+
 ## [0.5.1] - 2026-12-25
 
 Corrections from the review of 0.5.0: admission links that can always be
